@@ -4,6 +4,39 @@ UFrame 是面向 Godot 4.7 的轻量 2D 游戏基础插件。它只注册一个 
 
 本 README 随插件目录独立分发，包含安装、配置、组合边界和主要公共用法。
 
+## 第一次用，先让按钮扣掉 25 点生命
+
+如果打开的是 UFrame 示例工程，按 F5，点页头的「入门 · 生命组件」。也可以打开 `res://examples/basics/health_demo.tscn` 按 F6。先点「受伤」，再点「治疗」，数字从 100 变成 75、85。选中 Health，改 Max Hp 后重新运行，看看初始值和进度条上限是否一起变化。
+
+如果只复制了插件，按下方[安装](#安装)操作后，新建一个 Control 场景。在它下面添加三个直接子节点，分别是命名为 Health 的 UFrameHealth、命名为 Hit 的 Button 和命名为 Amount 的 Label。给按钮填上「受伤」，把标签摆到按钮旁。在根节点挂下面的脚本，保存场景并按 F6。
+
+```gdscript
+extends Control
+
+@onready var health: UFrameHealth = $Health
+
+func _ready() -> void:
+	$Hit.pressed.connect(_on_hit_pressed)
+	health.hp_changed.connect(_on_health_hp_changed)
+	$Amount.text = str(health.hp)
+
+func _on_hit_pressed() -> void:
+	health.take_damage(25)
+
+func _on_health_hp_changed(_old_value: int, new_value: int) -> void:
+	$Amount.text = str(new_value)
+```
+
+子节点先完成初始化，父节点在 `_ready()` 读取一次当前值。以后只有生命真的改变，标签才需要更新。想练习编辑器连线，可以从 Hit 的「信号」面板连接 `pressed`，同时删掉上面对应的 `connect`，避免重复连接。此例无需可选服务。
+
+| 接下来想做什么 | 从哪里开始 | 哪些工作交给框架 |
+|---|---|---|
+| 让角色同时移动和闪烁 | 实体下放 BehaviorManager，再添加两个 Behavior | 注入实体，按需启停更新 |
+| 站立、跑动、腾空互斥 | 实体下放 StateMachine，设置 Initial State 和同名子状态 | 保证退出、进入、通知的顺序 |
+| 展示物品 | 先用 Inventory 的 `add_item` 和 `slot_changed` | 统一处理数量、容量与批量通知 |
+| 复用同一场景 | 多次实例化同一 PackedScene。跨场景按 ID 查模板时使用 Registry | 保存模板，不持有某一局的实体状态 |
+| 限制大量临时实例 | 确认有创建开销或容量要求后再用 Pool | 预热、复用与容量控制。实例负责清理自己的状态 |
+
 ## 设计边界
 
 | 区域 | 负责 | 明确不负责 |
@@ -84,6 +117,23 @@ if UFrame.camera:
 	UFrame.camera.add_trauma(0.2)
 ```
 
+### 按 ID 复用场景模板
+
+只用一个固定场景时直接用 `preload`。多个入口需要按同一 ID 取模板时，开启 Registry，把下面的脚本挂在父节点，在检查器中选一个面板场景。
+
+```gdscript
+extends Node
+
+@export_file("*.tscn") var panel_path: String
+
+func _ready() -> void:
+	var panel := UFrame.registry.get_or_load_scene(&"ui", &"bag", panel_path)
+	if panel:
+		add_child(panel.instantiate())
+```
+
+首次按路径载入，之后按分类和 ID 复用。不同父节点各自拥有面板实例。移除注册后才会重新按路径查找。已有值类型不符、找不到资源或模板不可实例化时返回 `null`，保留原有注册。
+
 ### 场景切换与过渡
 
 需要等待新场景真正就绪时，使用带确认的方法；它有有限等待和错误返回，不会无限卡住：
@@ -108,6 +158,27 @@ var succeeded := await UFrame.transitions.change_scene("res://levels/level_01.ts
 
 ## 高频局部组件
 
+### 方向输入
+
+一般移动直接用 Godot 的 `Input.get_vector()`。需要按视口收键、在固定逻辑步集中消费、失焦或菜单打开时清空本地状态，可用 [UFrameDirectionInput](components/DirectionInput.gd)。它是每个控制器单独持有的 RefCounted，无需打开全局 Input 服务。
+
+```gdscript
+extends Node
+
+var keys := UFrameDirectionInput.new(&"ui_left", &"ui_right", &"ui_up", &"ui_down")
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and keys.feed(event):
+		var direction := keys.direction()
+		print(direction)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		keys.clear()
+```
+
+这段代码挂到 Node 上即可用方向键观察结果。按键映射取自「项目设置 → 输入映射」。相反方向抵消，同方向多键只记一次，斜向返回原始两轴分量。若控制器已向外发送持续移动，失焦时还要通知接收方停止。该组件只处理键盘，模拟摇杆仍可使用原生输入。
+
 ### 生命与碰撞
 
 ```text
@@ -117,7 +188,9 @@ Player (CharacterBody2D)
 	└── CollisionShape2D
 ```
 
-`UFrameHealth.take_damage()` 返回实际扣除量。`UFrameHurtbox2D` 只有在伤害真正生效后才确认命中；高频反馈监听本地 signal，不会强制广播到全局 EventBus：
+`UFrameHealth.take_damage()` 返回实际扣除量。无敌状态在伤害通知前生效，连锁伤害只由致命一击通知死亡。界面用 `hp_changed` 更新当前生命，用 `max_hp_changed` 跟随上限调整，`get_effective_max_hp()` 会考虑已绑定的属性组件。
+
+`UFrameHurtbox2D` 只有在伤害真正生效后才确认命中。高频反馈可以监听本地信号。
 
 ```gdscript
 $Bullet.hit_confirmed.connect(_spawn_hit_effect)
@@ -152,7 +225,57 @@ $BulletPool.release(bullet)
 
 ### 唯一背包模型
 
-`UFrameInventory` 同时提供简单数量 API 和格子 API，不需要第二个背包脚本：
+**先动手**　完整 UFrame 示例工程按 F5 选「入门 · 两格背包」，或打开 `res://examples/basics/inventory_demo.tscn` 按 F6。依次点「交付 7 件」「交付 4 件」「拾取 4 件」，总量应为 7、7、10，整体通知次数依次为 1、1、2。点「重置」，把 Inventory 的 Max Stack Size 改成 6 再运行，试着先猜结果。
+
+在场景里添加一个 `UFrameInventory` 节点，命名为 Inventory。把下面的脚本挂到它的父节点，运行这个场景。
+
+```gdscript
+extends Node
+
+@onready var bag: UFrameInventory = $Inventory
+
+func _ready() -> void:
+	bag.slot_count = 2
+	bag.max_stack_size = 5
+	var delivered := bag.try_add_item(&"wood", 7)
+	var accepted := bag.try_add_item(&"wood", 4)
+	var picked_up := bag.add_item(&"wood", 4)
+	print(delivered, " ", accepted, " ", picked_up, " ", bag.get_count(&"wood"))
+```
+
+预期输出 `true false 3 10`。两格共能放 10 件，第一笔 7 件全部加入，第二笔 4 件放不下，最后一次拾取只收到剩下能装的 3 件。
+
+| 场景 | 入口 | 返回值 |
+|---|---|---|
+| 地面拾取，剩余的物品留在原处 | `add_item(id, count)` | 实际装入的数量 |
+| 交付或购买，必须全部装下 | `try_add_item(id, count)` | 成功为 true，失败时格子和总数不变，不发信号 |
+
+两种方式都能跨格，优先填同类堆。组件在整笔写完后发出每个变化格的 `slot_changed` 和一次 `inventory_changed`。若还要同时扣钱或移除世界对象，调用方负责这些游戏规则。
+
+#### 调整上限时会发生什么
+
+节点与无节点模型共用堆叠规则。在上面自己搭建的场景里，保留 `@onready` 那一行，将 `_ready()` 换成以下内容。
+
+```gdscript
+func _ready() -> void:
+	bag.slot_count = 1
+	bag.max_stack_size = 10
+	bag.try_add_item(&"wood", 8)
+	print(bag.set_stack_limit(&"wood", 5))  # false，原上限和 8 件木材都保留
+	bag.slot_count = 2
+	print(bag.set_stack_limit(&"wood", 5))  # true，两格分别装 5 件和 3 件
+	print(bag.get_slots())
+```
+
+| 我想修改 | 使用方式 |
+|---|---|
+| 默认上限 | 选中节点改 Max Stack Size，或写 `bag.max_stack_size = 5` |
+| 单个物品 | 用 `bag.set_stack_limit(&"wood", 5)` 并检查返回值 |
+| 全部单项规则 | 写 `bag.stack_limits = {&"wood": 5, &"sword": 1}`，空字典会清除单项规则 |
+
+读到的 `stack_limits` 是只读字典。已有脚本若逐项改写 `bag.stack_limits[id]`，请改用 `set_stack_limit(id, limit)`。一次改多项时先用 `duplicate()` 取得副本，编辑后整体赋回。整体替换会保留合法的格子布局。规则放不下现有物品时会整笔拒绝。
+
+需要自定义堆叠上限和移动格子时，可以继续使用组件的格子接口。
 
 ```gdscript
 var inventory := UFrameInventory.new()
@@ -177,11 +300,17 @@ var added := inventory.add_items(requested)
 
 批量请求按字典顺序分配空格；每个变化格子只通知一次，整体只通知一次。整理也只通知实际变化的格子，已经整理好时不发送变化信号。
 
-缩容、降低堆叠上限和整理会先检查现有内容能否安全容纳；检测到丢物风险时拒绝修改。`set_slots()` 会验证容量内的保存条目后整体替换，`get_count()` 使用缓存；一次批量消耗只发送一次整体变化信号。
+修改规则后，界面可监听 `stack_limits_changed` 更新格子上限。物品没有移动时不会多发 `slot_changed` 或 `inventory_changed`。整理时每种物品只调用一次分类函数，同类按 ID 排列。分类函数只应读取物品资料，若它改变了物品种类，本次整理会取消。
+
+节点的 `set_slots()` 和 `place_stack()` 共用普通物品格式 `{"item_id": &"wood", "count": 3}`。兼容字符串 ID、整数文本和整数值的 JSON 数字。读档可用空字典或 null 表示空格。小数数量、未知字段和超出容量的非空格会使整次恢复失败，旧背包保持原样。放回失败时要保留 `place_stack()` 返回的剩余堆。带附加字段的物品使用能校验这些字段的数据模型。
+
+所有格子的合计数量须能用 Godot 的有符号 64 位整数表示。达到上限时，部分加入返回可接收的数量，整笔加入和恢复会拒绝超出的请求。
 
 宿主项目可以另外创建静态物品 Resource 和格子 View；它们只负责内容定义与显示，不保存背包内容或移动规则，因此不会形成第二套 Inventory。
 
 ### 状态机与行为
+
+只写需要的回调。只实现 `on_physics_update` 时不分发普通帧，只响应事件时两类帧都可以省略。装配时由 [UpdateCallbacks](components/UpdateCallbacks.gd) 检查继承链，支持继承的实现和 `super`。切换状态时按新状态启停，运行中替换脚本需重新装配。组件直接覆写的原生帧回调仍会保留。
 
 - `UFrameStateMachine` + `UFrameState`：唯一节点式状态机；直接挂在实体下，状态作为它的子节点。状态机先收集全部状态，再注入状态机与实体并调用一次 `on_setup()`，适合缓存强类型引用或校验长期依赖；`on_enter()` 仍在每次进入状态时执行。状态机自动转发普通帧与物理帧更新，每个状态只需覆写需要的回调。使用 `connect_state_changed()` 连接状态回调，无论连接发生在初始化前后都会同步到初始状态。
 - `UFrameBehaviorManager` + `UFrameBehavior`：Manager 直接挂在实体下，Behavior 只放在 Manager 下，节点名就是查询 ID。Manager 不进入逐帧循环，只负责整理层级、注入实体引用和统一启停；行为只需覆写需要的回调，禁用后停止两种帧更新。
@@ -221,6 +350,14 @@ if result.count > 0:
 这样多个敌人、玩家或掉落来源可以共享一张表，却各自拥有独立保底进度。
 
 ## 性能约束
+
+[InventoryData](components/InventoryData.gd) 统一持有格子与总数，[InventoryPacking](components/InventoryPacking.gd) 负责选格与整理。组件提供检查器与提交后的信号。批量加入优先用 `add_items`，本批只扫描一次，普通使用者无需维护索引。
+
+无场景树的服务端可直接用 `var bag := UFrameInventoryData.new(27)`。两种按数量加入的方法与节点一致。模型的 `set_max_stack_size()`、`set_stack_limit()` 和 `set_stack_limits()` 都返回是否接受新规则。
+
+- **数量与物品堆**　两个空格每格最多 5 件时，`can_fit({"item_id": &"wood", "count": 7})` 返回 false，因为 `insert(stack)` 的输入必须是一份合法的单格数据。按数量交付 7 件直接调用 `try_add_item(&"wood", 7)`，它能跨格放下，无需先调用 `can_fit()`。
+- **读取与交易**　只读一个格子用 `peek(index)`，需要编辑副本用 `get_stack(index)`。用 `snapshot()` 发布完整只读视图，用 `fork()` 试做跨对象交易。`take(index, count)` 要求数量足够，场景组件的 `take_from_slot()` 仍按可用量取出。
+- **特殊物品**　已有物品目录时可在子类覆写上限和单格校验。带附加数据的物品须禁止堆叠，并在校验里拒绝循环或过深的嵌套，之后用 `insert(stack)` 原样整堆交付。自定义 ID 字段或含附加数据的背包只接受不破坏当前布局的规则，避免按总量重建时丢失内容。
 
 - 无敌计时、输入缓冲和相机震动只在激活期间进入帧循环；运行期加入限时属性后才启用 Stats 计时，批量修正按属性合并排序、重算和变化通知。
 - 高频战斗使用局部 signal；`UFrame.events` 只用于关卡完成等低频跨系统消息。

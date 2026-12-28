@@ -5,6 +5,8 @@ extends Node
 ## 不自行切换状态或启用帧处理；当前状态的更新只由所属状态机转发。
 class_name UFrameState
 
+const Callbacks := preload("../UpdateCallbacks.gd")
+
 #region Inspector 配置
 ## 状态 ID
 @export var state_name: StringName
@@ -21,6 +23,10 @@ var entity: Node = null
 #region 运行时状态
 ## 是否已经完成一次性装配。
 var _is_setup := false
+
+## 由装配阶段确定，供状态机切换时选择需要转发的更新类型。
+var _uses_update := false
+var _uses_physics_update := false
 #endregion
 
 #region 状态装配
@@ -33,6 +39,8 @@ func setup(new_state_machine: Node, new_entity: Node) -> void:
 		return
 	state_machine = new_state_machine
 	entity = new_entity
+	_uses_update = Callbacks.overrides(get_script(), UFrameState, &"on_update")
+	_uses_physics_update = Callbacks.overrides(get_script(), UFrameState, &"on_physics_update")
 	_is_setup = true
 	on_setup()
 #endregion

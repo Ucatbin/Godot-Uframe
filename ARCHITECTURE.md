@@ -2,7 +2,7 @@
 
 文档状态：当前事实说明
 对应版本：UFrame 0.4.0 / Godot 4.7
-最后核对：2026-09-15
+最后核对：2026-12-28
 
 本文只描述仓库当前已经实现的职责、依赖与组合方式。目标源码、场景和自动化测试是最终事实来源。
 
@@ -87,7 +87,7 @@ components ──按需协作──> 其他 components 或 resources
 | 能力 | 当前负责 | 明确边界 |
 |---|---|---|
 | EventBus | 低频跨系统事件、去重订阅、once 与取消订阅 | 不替代实体内高频 signal |
-| Registry | “内容类型 + 内容 ID → 非空 Variant”运行时映射 | 不负责持久化或场景树发现 |
+| Registry | “内容类型 + 内容 ID → 非空 Variant”运行时映射，`get_or_load_scene()` 按需登记 PackedScene | 不负责实例化、持久化或场景树发现 |
 | Save | `user://saves/` 下任意 Resource 的保存、读取、删除与中断恢复 | 所有候选读取失败时返回 `null`，由调用方创建项目自己的数据类型 |
 | Audio | BGM、UI 和普通非空间音效复用 | 空间音频使用场景内原生 2D/3D 播放器 |
 | Scene | 主场景切换、确认、线程加载与叠加场景 | 不负责画面遮罩 |
@@ -108,7 +108,8 @@ SceneService 的 `current_scene_path` 直接读取 `SceneTree.current_scene`，�
 | `UFrameHitbox2D` | 伤害信息、可选单次激活命中记录及命中确认信号 |
 | `UFrameHurtbox2D` | 碰撞目标解析、双方都有 Team 时的友军过滤、Health 结算与命中确认 |
 | `UFrameStats` | 基础属性、修正优先级、最终值缓存和运行期限时修正 |
-| `UFrameInventory` | 单一背包模型，同时提供数量、格子、堆叠、移动、拆分与整理 API |
+| `UFrameInventory` | 背包节点，提供检查器、信号和格子操作，内部只持有一份 `UFrameInventoryData` |
+| `UFrameDirectionInput` | 控制器持有的键盘方向采样，支持多键、抵消和单独清空。无全局帧处理 |
 | `UFramePool` | PackedScene 预热、取出、归还、容量限制与根节点生命周期钩子 |
 | `UFrameStateMachine` | 互斥状态收集、注入、切换和帧更新转发 |
 | `UFrameBehaviorManager` | 可以并行启停的直属 Behavior 注入和统一控制 |
@@ -200,7 +201,10 @@ Resource 不负责 Node 生命周期。共享 LootTable 不保存某个敌人或
 ## 当前性能策略
 
 - Health 无敌、Input 缓冲和 Camera 震动在没有活动时关闭帧处理；运行期添加限时 StatModifier 时才启用 Stats 计时，集中变化通过批量事务按属性统一提交。
-- Behavior 只在进入后启用普通帧和物理帧回调。
+- [UpdateCallbacks](addons/uframe/components/UpdateCallbacks.gd) 只在装配时检查派生脚本和中间基类。Behavior 进入后按实现启用对应更新，StateMachine 切换时依据当前 State 调整转发。只用信号的行为和状态无需空回调。保留派生行为与状态机直接覆写的原生处理。运行中不追踪脚本替换。
+- [InventoryData](addons/uframe/components/InventoryData.gd) 是场景组件和无节点玩法共用的 RefCounted 模型，独自拥有格子与数量索引。`add_item()` 尽量装入，`try_add_item()` 要求全部装入，`insert()` 用于带数据的完整堆和指定目标栏。三者都通过 [InventoryPacking](addons/uframe/components/InventoryPacking.gd) 的 `plan_add()` 只读选格，再统一写入。节点在提交后通知。快照与交易副本均共享只读堆，写入时只替换涉及的格子。
+- 默认上限、单项上限、整表替换共用模型的容量检查与回滚。规则表只读，分支和原背包可共享到下一次替换。整表替换优先保留合法布局，显式设置已有物品的单项上限仍整理普通堆。带附加数据的格子不能按总量重建。节点仅转交配置、提示失败和通知实际改变的格子。
+- 背包工坊只在拿起物品后接收鼠标移动，放回即停用。返回菜单由未消费的取消动作触发。
 - 高频战斗通过直接调用和局部 signal 结算，不经过 EventBus。
 - Pool 普通空闲复用与正常满载溢出都不扫描完整所有权集合；触顶时直接处理最早活跃生命周期，只有账本矛盾才完整修复。
 - Inventory 缓存物品总数；`add_items()` 只扫描一次格子建立事务局部索引，按请求顺序装入并集中通知；整理原地更新有变化的格子，不重复重建已排序内容。
@@ -212,6 +216,8 @@ Resource 不负责 Node 生命周期。共享 LootTable 不保存某个敌人或
 
 | 示例 | 主要展示 |
 |---|---|
+| [生命入门](examples/basics/health_demo.tscn) | 按钮、局部信号、Inspector 参数、生命组件和进度条 |
+| [两格背包](examples/basics/inventory_demo.tscn) | 整笔交付、部分拾取、一次通知刷新两格、失败后重试 |
 | Arena | Behavior、战斗组件、三个有限容量 Pool、局部信号与相机反馈 |
 | Platformer | 显式 StateMachine、输入缓冲、真实物理结果驱动的状态与粒子反馈 |
 | Loot | 唯一 Inventory 模型、Resource 数据、64 个同构格子 View 与 Save |
@@ -221,11 +227,13 @@ Resource 不负责 Node 生命周期。共享 LootTable 不保存某个敌人或
 
 ## 测试入口
 
-`tests/test_runner.tscn` 是综合回归入口，成功时输出 `UFRAME_TESTS_OK` 并以退出码 `0` 结束。当前覆盖 Core、服务、组件、Resource、四个示例的场景组成及关键运行行为。
+`tests/test_runner.tscn` 是综合回归入口，成功时输出 `UFRAME_TESTS_OK` 并以退出码 `0` 结束。当前覆盖 Core、服务、组件、Resource、两个入门场景与四个玩法示例。方向输入会检查反向抵消和控制器隔离，背包会检查分类次数、配置隔离、序列化、重排通知、容量拒绝与数量守恒。
 
-其中 `framework_boundaries.gd` 覆盖嵌套 once、Stats 缓存与序列化隔离、批量背包、HP 通知、State 重入、Input 入树前缓冲、Camera 幂等和 Audio 连续请求。
+其中 `framework_boundaries.gd` 覆盖嵌套 once、Stats 缓存与序列化隔离、背包读档和放回、数量溢出、分类回调、HP 通知、State 重入、Input 入树前缓冲、Camera 幂等和 Audio 连续请求。
 
-`tests/scene_transition_source.tscn` 验证真实 `current_scene`、场景服务、遮罩和过渡状态；支持 `--async`，以及 `--arena`、`--platformer`、`--loot`、`--spider` 目标参数。
+验收综合套件时还要检查完整控制台输出，确认没有脚本错误和退出时的对象泄漏。固定帧率只推进模拟时间，音频测试会等待混音线程实际释放测试流，超过 2 秒则失败。正式音频服务不参与这段等待。
+
+`tests/scene_transition_source.tscn` 验证真实 `current_scene`、场景服务、遮罩和过渡状态。支持 `--async`，以及 `--basics`、`--inventory`、`--arena`、`--platformer`、`--loot`、`--spider` 目标参数。末尾会故意传入空路径，覆盖失败后遮罩复原的情况，检查退出码和 `UFRAME_SCENE_TRANSITION_OK` 或 `UFRAME_ASYNC_SCENE_TRANSITION_OK`。
 
 ```powershell
 Godot_v4.7-stable_win64_console.exe --headless --path <project> res://tests/test_runner.tscn

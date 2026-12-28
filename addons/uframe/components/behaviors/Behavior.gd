@@ -5,6 +5,8 @@ extends Node
 ## 仅关注行为本身，不负责行为之间的互斥切换；互斥玩法逻辑应使用 [UFrameStateMachine]。
 class_name UFrameBehavior
 
+const Callbacks := preload("../UpdateCallbacks.gd")
+
 #region Inspector 配置
 ## 是否启用行为。 [br]
 ## 运行时修改会自动进入或退出行为，并同步帧处理状态。
@@ -39,6 +41,10 @@ var entity: Node = null
 #region 运行时状态
 ## 行为是否已经进入，用于保证 [method on_enter] 与 [method on_exit] 成对执行。
 var _behavior_entered := false
+
+## 装配时确认派生脚本需要哪些帧。行为启停和重新入树时复用结果。
+var _uses_update := false
+var _uses_physics_update := false
 #endregion
 
 #region 可覆写回调
@@ -68,6 +74,9 @@ func _enter_tree() -> void:
 		_sync_processing()
 
 func _ready() -> void:
+	# 直接覆写 Godot 帧回调的已有行为也需要继续运行。
+	_uses_update = Callbacks.overrides(get_script(), UFrameBehavior, &"on_update", &"_process")
+	_uses_physics_update = Callbacks.overrides(get_script(), UFrameBehavior, &"on_physics_update", &"_physics_process")
 	_sync_processing()
 	if manager == null or entity == null:
 		push_warning("[UFrameBehavior] %s 必须挂载在 UFrameBehaviorManager 下" % name)
@@ -103,10 +112,10 @@ func _exit_behavior() -> void:
 	_behavior_entered = false
 	on_exit()
 
-## 根据行为是否已经进入，同步普通帧与物理帧处理状态。
+## 进入后只启用派生类覆写的更新类型，纯事件行为无需帧处理。
 func _sync_processing() -> void:
-	set_process(_behavior_entered)
-	set_physics_process(_behavior_entered)
+	set_process(_behavior_entered and _uses_update)
+	set_physics_process(_behavior_entered and _uses_physics_update)
 
 ## 由 [UFrameBehaviorManager] 为直属子节点注入管理器和实体。 [br][br]
 ## [param new_manager] : 所属管理器 [br]

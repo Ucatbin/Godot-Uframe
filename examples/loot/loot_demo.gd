@@ -10,6 +10,7 @@ extends Control
 const UI := preload("res://examples/common/example_ui.gd")
 const SAVE_SLOT := "uframe_loot_demo"
 const MENU_SCENE := "res://examples/example_browser.tscn"
+const CURSOR_OFFSET := Vector2(14, 14)
 
 ## 纯配置资源：权重、数量范围和保底规则都可以在 Inspector 中修改。
 @export var loot_table: UFrameLootTable
@@ -53,20 +54,24 @@ var _changing_scene := false
 
 #region 生命周期
 func _ready() -> void:
+	set_process_input(false)
 	_style_static_interface()
 	if not _has_valid_configuration():
 		return
 	_register_item_data()
 	_create_repeated_slot_views()
+	inventory.stack_limits_changed.connect(_refresh_all_slots)
 	pity_bar.max_value = loot_table.pity_count
 	_seed_inventory()
-	_refresh_all_slots()
-	_refresh_summary()
 
-func _process(_delta: float) -> void:
-	if Input.is_action_just_pressed(&"ui_cancel"):
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed(&"ui_cancel"):
 		_return_to_menu()
-	cursor_label.global_position = get_viewport().get_mouse_position() + Vector2(14, 14)
+
+# 拿起物品后才监听鼠标移动。这里不消费事件，格子仍能收到点击和拖放。
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		cursor_label.global_position = event.position + CURSOR_OFFSET
 #endregion
 
 #region 场景装配
@@ -132,10 +137,7 @@ func _style_static_interface() -> void:
 #region 掉落与显示
 ## 恢复教学用的零散堆叠，让玩家进入场景后可以立即体验拖拽与整理。
 func _seed_inventory() -> void:
-	cursor_stack = {}
-	roll_count = 0
-	pity_misses = 0
-	inventory.set_slots([
+	if not _replace_inventory([
 		{"item_id": &"demo:wood", "count": 31},
 		{"item_id": &"demo:potion", "count": 7},
 		{"item_id": &"demo:sword", "count": 1},
@@ -150,9 +152,27 @@ func _seed_inventory() -> void:
 		{"item_id": &"demo:bomb", "count": 3},
 		{"item_id": &"demo:shield", "count": 1},
 		{"item_id": &"demo:coin", "count": 17},
-	])
+	]):
+		result_label.text = "无法放入预置物品，请检查格数、堆叠上限和物品资料。"
+		_refresh_summary()
+		return
+	roll_count = 0
+	pity_misses = 0
 	result_label.text = "已预置零散堆叠：现在就能拖拽、拆分、合并或自动整理。"
-	_update_cursor_label()
+	_refresh_summary()
+
+# 先检查示例能否显示这些物品。重置或读档成功后，才结束当前的手持操作。
+func _replace_inventory(slots: Array[Dictionary]) -> bool:
+	for stack in slots:
+		if stack.is_empty():
+			continue
+		var id: Variant = stack.get("item_id")
+		if not (id is StringName or id is String) or not _get_item_data(id):
+			return false
+	if not inventory.set_slots(slots):
+		return false
+	cursor_stack = {}
+	return true
 
 func _roll_once() -> void:
 	if not cursor_stack.is_empty():
@@ -167,8 +187,12 @@ func _roll_once() -> void:
 	if result.count == 0:
 		result_label.text = "第 %d 次：什么都没有，保底进度 +1。" % roll_count
 	else:
-		var added := inventory.add_item(result.content_id, result.count)
 		var data := _get_item_data(result.content_id)
+		if not data:
+			result_label.text = "缺少物品资料，未拾取 %s" % result.content_id
+			_refresh_summary()
+			return
+		var added := inventory.add_item(result.content_id, result.count)
 		var suffix := "（保底触发）" if result.pity_triggered else ""
 		result_label.text = "第 %d 次：获得 %s × %d %s" % [roll_count, data.display_name, added, suffix]
 		if added < result.count:
@@ -183,8 +207,9 @@ func _roll_batch() -> void:
 	var requested: Dictionary[StringName, int] = {}
 	var requested_count := 0
 	for drop: Dictionary in result.drops:
-		requested[drop.content_id] = drop.count
 		requested_count += int(drop.count)
+		if _get_item_data(drop.content_id):
+			requested[drop.content_id] = drop.count
 	var added := inventory.add_items(requested)
 	var added_count := 0
 	for item_id: StringName in added:
@@ -257,12 +282,14 @@ func _place_cursor_stack(index: int) -> void:
 	_update_cursor_label()
 
 func _update_cursor_label() -> void:
+	set_process_input(not cursor_stack.is_empty())
 	if cursor_stack.is_empty():
 		cursor_label.text = ""
 		cursor_label.visible = false
 	else:
 		var data := _get_item_data(cursor_stack.item_id)
 		cursor_label.text = "%s  × %d" % [data.display_name, cursor_stack.count]
+		cursor_label.global_position = get_viewport().get_mouse_position() + CURSOR_OFFSET
 		cursor_label.visible = true
 
 func _return_cursor_to_inventory() -> bool:
@@ -270,12 +297,10 @@ func _return_cursor_to_inventory() -> bool:
 		return true
 	var item_id := StringName(cursor_stack.item_id)
 	var count := int(cursor_stack.count)
-	var added := inventory.add_item(item_id, count)
-	if added == count:
+	if inventory.try_add_item(item_id, count):
 		cursor_stack = {}
 		_update_cursor_label()
 		return true
-	cursor_stack.count = count - added
 	result_label.text = "背包已满，无法自动放回鼠标物品；请先腾出空间。"
 	_update_cursor_label()
 	return false
@@ -293,13 +318,11 @@ func _save_game() -> void:
 	result_label.text = "保存成功。" if UFrame.save.save(data, SAVE_SLOT) else "保存失败。"
 
 func _load_game() -> void:
-	if not _return_cursor_to_inventory():
-		return
 	var data := UFrame.save.load(SAVE_SLOT) as LootDemoSaveData
 	if data == null:
 		result_label.text = "没有可读取的本示例存档。"
 		return
-	if not inventory.set_slots(data.slots):
+	if data.roll_count < 0 or data.pity_misses < 0 or not _replace_inventory(data.slots):
 		result_label.text = "存档内容不符合当前背包规则，已保持原背包不变。"
 		return
 	roll_count = data.roll_count

@@ -5,6 +5,8 @@ extends Node
 ## 负责收集直属 [UFrameState]、注入实体依赖、执行互斥切换，并转发普通帧与物理帧更新。
 class_name UFrameStateMachine
 
+const Callbacks := preload("../UpdateCallbacks.gd")
+
 #region 信号
 ## 新状态的 [method UFrameState.on_enter] 执行完成后发出。 [br]
 ## 使用 [method connect_state_changed] 订阅，避免初始化后连接时漏掉初始状态。 [br][br]
@@ -27,6 +29,10 @@ var _states: Dictionary[StringName, UFrameState] = {}
 
 ## 切换回调和通知执行期间禁止同步重入，保证退出、进入和通知的顺序一致。
 var _changing_state := false
+
+## 派生状态机可以直接覆写引擎回调，这部分更新独立于当前状态。
+var _has_custom_process := false
+var _has_custom_physics_process := false
 #endregion
 
 #region 生命周期
@@ -37,6 +43,8 @@ func _ready() -> void:
 	if initial_state.is_empty():
 		push_error("[UFrameStateMachine] 未设置 initial_state")
 		return
+	_has_custom_process = Callbacks.overrides(get_script(), UFrameStateMachine, &"_process")
+	_has_custom_physics_process = Callbacks.overrides(get_script(), UFrameStateMachine, &"_physics_process")
 	# 先收集完整状态表，保证任何状态在 on_setup() 中都能查询其他状态
 	var states_to_setup: Array[UFrameState] = []
 	for child in get_children():
@@ -78,10 +86,10 @@ func change_state(state_name: StringName, data: Dictionary = {}) -> void:
 	var previous_state := get_current_state_name()
 	if current_state:
 		current_state.on_exit()
-	else:
-		set_process(true)
-		set_physics_process(true)
 	current_state = new_state
+	# 在进入和发出通知前同步处理类型，纯事件状态不保留上一状态的更新。
+	set_process(_has_custom_process or new_state._uses_update)
+	set_physics_process(_has_custom_physics_process or new_state._uses_physics_update)
 	current_state.on_enter(data)
 	state_changed.emit(previous_state, StringName(state_name))
 	_changing_state = false

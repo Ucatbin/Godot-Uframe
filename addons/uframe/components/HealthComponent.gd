@@ -13,6 +13,9 @@ class_name UFrameHealth
 ## [param new_value] : 变化后的生命值
 signal hp_changed(old_value: int, new_value: int)
 
+## 调整生命上限时，即使当前生命值没变，界面也需要更新。
+signal max_hp_changed
+
 ## 伤害实际生效时发出。 [br][br]
 ## [param amount] : 实际扣除量，不超过受击前剩余生命值 [br]
 ## [param source] : 伤害来源节点，可为 [code]null[/code]
@@ -29,7 +32,15 @@ signal died(source: Node)
 
 #region Inspector 配置
 ## 独立运行时使用的最大生命值；绑定 [UFrameStats] 后改为读取其中 [code]max_hp[/code] 的最终值。
-@export var max_hp: int = 100
+@export var max_hp: int = 100:
+	set(value):
+		var next := maxi(value, 1)
+		if max_hp == next:
+			return
+		max_hp = next
+		if is_node_ready() and not _stat_component:
+			_sync_hp_to_maximum(false)
+			max_hp_changed.emit()
 
 ## 可选的 [UFrameStats] 节点路径；留空时独立运行。
 @export var stat_component_path: NodePath
@@ -52,15 +63,16 @@ var _invincible_timer: float = 0.0
 #endregion
 
 #region 生命周期
-## 解析可选属性组件，以有效最大生命初始化当前值，并保持帧处理关闭。
+## 解析可选属性组件，以有效最大生命初始化当前值。仅在需要继续无敌计时时启用帧处理。
 func _ready() -> void:
 	if not stat_component_path.is_empty():
 		_stat_component = get_node_or_null(stat_component_path) as UFrameStats
 		if _stat_component == null:
 			push_warning("[UFrameHealth] 找不到 UFrameStats：%s" % stat_component_path)
 
-	hp = _get_effective_max_hp()
-	set_process(false)
+	hp = get_effective_max_hp()
+	# 创建者可能在 add_child 前调用过 take_damage，关掉计时会让实例一直无敌。
+	set_process(_invincible_timer > 0.0)
 
 func _process(delta: float) -> void:
 	if _invincible_timer > 0:
@@ -86,12 +98,14 @@ func take_damage(amount: int, source: Node = null) -> int:
 	var old_hp := hp
 	hp = maxi(hp - amount, 0)
 	var applied := old_hp - hp
-	hp_changed.emit(old_hp, hp)
-	damaged.emit(applied, source)
+	# 信号可能立即触发下一击，先确定本次伤害的结果和无敌状态。
+	var lethal := hp == 0
 	_invincible_timer = invincible_duration
 	set_process(_invincible_timer > 0.0)
+	hp_changed.emit(old_hp, hp)
+	damaged.emit(applied, source)
 
-	if hp <= 0:
+	if lethal and hp == 0:
 		died.emit(source)
 	return applied
 
@@ -101,11 +115,14 @@ func heal(amount: int) -> int:
 	if amount <= 0:
 		return 0
 	var old := hp
-	hp = clampi(hp + amount, 0, _get_effective_max_hp())
+	var maximum := get_effective_max_hp()
+	hp += mini(amount, maximum - hp)
 	var applied := hp - old
 	if applied == 0:
 		return 0
 	hp_changed.emit(old, hp)
+	if applied < 0:
+		return 0
 	healed.emit(applied)
 	return applied
 
@@ -130,7 +147,10 @@ func refill() -> int:
 func set_max_hp(v: int, fill: bool = true) -> void:
 	v = maxi(v, 1)
 	if _stat_component:
+		var previous := get_effective_max_hp()
 		_stat_component.set_base_stat("max_hp", float(v))
+		if get_effective_max_hp() != previous:
+			max_hp_changed.emit()
 	else:
 		max_hp = v
 	_sync_hp_to_maximum(fill)
@@ -140,8 +160,11 @@ func set_max_hp(v: int, fill: bool = true) -> void:
 ## [param component] : 可选属性组件；传入 [code]null[/code] 恢复独立运行 [br]
 ## [param refill] : 是否补满生命；为 [code]false[/code] 时仅限制当前值不超过新上限
 func set_stat_component(component: UFrameStats, refill: bool = false) -> void:
+	var previous := get_effective_max_hp()
 	_stat_component = component
 	_sync_hp_to_maximum(refill)
+	if get_effective_max_hp() != previous:
+		max_hp_changed.emit()
 #endregion
 
 #region 状态查询
@@ -160,7 +183,7 @@ func is_invincible() -> bool:
 ## [param fill] : 是否补满生命
 func _sync_hp_to_maximum(fill: bool) -> int:
 	var old_hp := hp
-	var maximum := _get_effective_max_hp()
+	var maximum := get_effective_max_hp()
 	hp = maximum if fill else clampi(hp, 0, maximum)
 	var delta := hp - old_hp
 	if delta != 0:
@@ -168,7 +191,7 @@ func _sync_hp_to_maximum(fill: bool) -> int:
 	return delta
 
 ## 获取有效最大生命值；绑定 [UFrameStats] 时读取 [code]max_hp[/code]，否则使用 [member max_hp]。
-func _get_effective_max_hp() -> int:
+func get_effective_max_hp() -> int:
 	if _stat_component:
 		return maxi(int(_stat_component.get_stat("max_hp", float(max_hp))), 1)
 	return maxi(max_hp, 1)

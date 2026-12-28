@@ -1,0 +1,141 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://examples/basics/inventory_demo.gd" id="demo"]
+[ext_resource type="Script" path="res://addons/uframe/components/InventoryComponent.gd" id="inventory"]
+
+[sub_resource type="StyleBoxFlat" id="panel"]
+content_margin_left = 30.0
+content_margin_top = 28.0
+content_margin_right = 30.0
+content_margin_bottom = 28.0
+bg_color = Color(0.087, 0.12, 0.18, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="slot"]
+bg_color = Color(0.05, 0.08, 0.13, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="InventoryDemo" type="CenterContainer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("demo")
+
+[node name="Inventory" type="Node" parent="."]
+script = ExtResource("inventory")
+slot_count = 2
+max_stack_size = 5
+
+[node name="Card" type="PanelContainer" parent="."]
+layout_mode = 2
+theme_override_styles/panel = SubResource("panel")
+
+[node name="Column" type="VBoxContainer" parent="Card"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Heading" type="HBoxContainer" parent="Card/Column"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Card/Column/Heading"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 24
+text = "两格背包"
+
+[node name="Total" type="Label" parent="Card/Column/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.85, 0.65, 1)
+theme_override_font_sizes/font_size = 23
+text = "0 件木材"
+
+[node name="Slots" type="HBoxContainer" parent="Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="FirstSlot" type="Label" parent="Card/Column/Slots"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("slot")
+text = "第 1 格     0 / 5"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="SecondSlot" type="Label" parent="Card/Column/Slots"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+theme_override_styles/normal = SubResource("slot")
+text = "第 2 格     0 / 5"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Hint" type="Label" parent="Card/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.82, 0.9, 1)
+text = "交付需要一次全部装下。拾取时能装多少就拿多少。"
+
+[node name="Controls" type="HBoxContainer" parent="Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="DeliverSeven" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 42)
+layout_mode = 2
+text = "交付 7 件"
+
+[node name="DeliverFour" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 42)
+layout_mode = 2
+text = "交付 4 件"
+
+[node name="Pickup" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 42)
+layout_mode = 2
+text = "拾取 4 件"
+
+[node name="Reset" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 42)
+layout_mode = 2
+text = "重置"
+
+[node name="Result" type="Label" parent="Card/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.79, 0.44, 1)
+text = "从左到右依次点击前三个按钮，观察返回值和两格数量。"
+
+[node name="Updates" type="Label" parent="Card/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.82, 0.9, 1)
+text = "inventory_changed 已收到 0 次"
+
+[node name="Back" type="Button" parent="Card/Column"]
+layout_mode = 2
+text = "返回示例列表  ·  Esc"
+flat = true
+
+[connection signal="pressed" from="Card/Column/Controls/DeliverSeven" to="." method="_on_delivery_pressed" binds=[7]]
+[connection signal="pressed" from="Card/Column/Controls/DeliverFour" to="." method="_on_delivery_pressed" binds=[4]]
+[connection signal="pressed" from="Card/Column/Controls/Pickup" to="." method="_on_pickup_pressed"]
+[connection signal="pressed" from="Card/Column/Controls/Reset" to="." method="_on_reset_pressed"]
+[connection signal="pressed" from="Card/Column/Back" to="." method="_on_back_pressed"]

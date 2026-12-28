@@ -102,6 +102,8 @@ func _unhandled_input(event: InputEvent) -> void:
 #region 界面装配
 func _style_static_interface() -> void:
 	UI.style_label(_title, 34)
+	UI.apply_button(%Basics, Color("#66d9a0"))
+	UI.apply_button(%InventoryBasics, Color("#66d9a0"))
 	_version.text = "UFRAME %s  ·  GODOT 4.7" % UFrame.VERSION
 	UI.style_chip(_version, Color("#6f8cff"))
 	UI.style_label(_subtitle, 16, UI.MUTED)
@@ -118,10 +120,18 @@ func _create_example_card(example: Dictionary) -> Button:
 #endregion
 
 #region 场景切换
+func _on_basics_pressed() -> void:
+	_open_example("res://examples/basics/health_demo.tscn")
+
+func _on_inventory_basics_pressed() -> void:
+	_open_example("res://examples/basics/inventory_demo.tscn")
+
 func _open_example(scene_path: String) -> void:
 	if _opening:
 		return
 	_opening = true
+	%Basics.disabled = true
+	%InventoryBasics.disabled = true
 	for card in _cards:
 		card.disabled = true
 	if UFrame.transitions and await UFrame.transitions.change_scene(scene_path, 0.16):

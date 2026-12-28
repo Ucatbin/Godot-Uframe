@@ -48,6 +48,16 @@ layout_mode = 2
 size_flags_horizontal = 3
 text = "UFrame Playground"
 
+[node name="Basics" type="Button" parent="Content/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "入门 · 生命组件"
+
+[node name="InventoryBasics" type="Button" parent="Content/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "入门 · 两格背包"
+
 [node name="Version" type="Label" parent="Content/Column/Header" unique_id=2024095638]
 custom_minimum_size = Vector2(190, 32)
 layout_mode = 2
@@ -86,3 +96,6 @@ text = "按 1 / 2 / 3 / 4 快速进入    ·    示例内按 Esc 返回"
 [node name="Note" type="Label" parent="Content/Column/Footer" unique_id=23035539]
 layout_mode = 2
 text = "场景树组合 · PackedScene 复用 · 横向滚动"
+
+[connection signal="pressed" from="Content/Column/Header/Basics" to="." method="_on_basics_pressed"]
+[connection signal="pressed" from="Content/Column/Header/InventoryBasics" to="." method="_on_inventory_basics_pressed"]

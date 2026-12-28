@@ -48,6 +48,26 @@ func register(content_type: StringName, content_id: StringName, value: Variant) 
 	content_registered.emit(content_type, content_id)
 	return true
 
+## 首次使用时按路径加载并注册可实例化的场景模板，命中后直接复用。 [br]
+## 路径只在未注册时使用。已有值类型不符或场景不可用时返回 [code]null[/code]，保留原值。 [br]
+## 每次显示时由调用方实例化并挂到自己的父节点。 [br][br]
+## [param content_type] : 场景分类 [br]
+## [param content_id] : 该分类下的模板 ID [br]
+## [param path] : 首次加载使用的场景路径
+func get_or_load_scene(content_type: StringName, content_id: StringName, path: String) -> PackedScene:
+	if content_type.is_empty() or content_id.is_empty():
+		return null
+	var existing: Variant = get_value(content_type, content_id)
+	if existing != null:
+		return existing if existing is PackedScene and existing.can_instantiate() else null
+	if path.is_empty() or not ResourceLoader.exists(path, "PackedScene"):
+		return null
+	var scene := ResourceLoader.load(path) as PackedScene
+	if not scene or not scene.can_instantiate():
+		return null
+	register(content_type, content_id, scene)
+	return scene
+
 ## 移除指定内容；目标不存在时返回 [code]false[/code]。 [br]
 ## 类型下没有剩余内容时，会同时清理该类型。 [br][br]
 ## [param content_type] : 内容分类 [br]

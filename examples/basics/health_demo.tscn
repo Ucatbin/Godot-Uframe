@@ -1,0 +1,103 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://examples/basics/health_demo.gd" id="demo"]
+[ext_resource type="Script" path="res://addons/uframe/components/HealthComponent.gd" id="health"]
+
+[sub_resource type="StyleBoxFlat" id="panel"]
+content_margin_left = 30.0
+content_margin_top = 28.0
+content_margin_right = 30.0
+content_margin_bottom = 28.0
+bg_color = Color(0.087, 0.12, 0.18, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="fill"]
+bg_color = Color(0.38, 0.85, 0.65, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="HealthDemo" type="CenterContainer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("demo")
+
+[node name="Health" type="Node" parent="."]
+script = ExtResource("health")
+
+[node name="Card" type="PanelContainer" parent="."]
+layout_mode = 2
+theme_override_styles/panel = SubResource("panel")
+
+[node name="Column" type="VBoxContainer" parent="Card"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Heading" type="HBoxContainer" parent="Card/Column"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Card/Column/Heading"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 24
+text = "生命组件"
+
+[node name="Amount" type="Label" parent="Card/Column/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.85, 0.65, 1)
+theme_override_font_sizes/font_size = 23
+text = "100 / 100"
+
+[node name="Life" type="ProgressBar" parent="Card/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 16)
+layout_mode = 2
+theme_override_styles/fill = SubResource("fill")
+value = 100.0
+show_percentage = false
+
+[node name="Controls" type="HBoxContainer" parent="Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Hit" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 42)
+layout_mode = 2
+text = "受伤 −25"
+
+[node name="Heal" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 42)
+layout_mode = 2
+text = "治疗 +10"
+
+[node name="Reset" type="Button" parent="Card/Column/Controls"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 42)
+layout_mode = 2
+text = "重置"
+
+[node name="Hint" type="Label" parent="Card/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.82, 0.9, 1)
+text = "在 Health 节点修改 Max Hp，再按 F6 观察初始值。\n生命值变化时，hp_changed 信号会更新进度条。"
+autowrap_mode = 3
+
+[node name="Back" type="Button" parent="Card/Column"]
+layout_mode = 2
+text = "返回示例列表  ·  Esc"
+flat = true
+
+[connection signal="pressed" from="Card/Column/Controls/Hit" to="." method="_on_hit_pressed"]
+[connection signal="pressed" from="Card/Column/Controls/Heal" to="." method="_on_heal_pressed"]
+[connection signal="pressed" from="Card/Column/Controls/Reset" to="." method="_on_reset_pressed"]
+[connection signal="pressed" from="Card/Column/Back" to="." method="_on_back_pressed"]

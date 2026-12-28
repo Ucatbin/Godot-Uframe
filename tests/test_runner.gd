@@ -67,6 +67,10 @@ func _ready() -> void:
 	_test_loot_table()
 	_test_spider_rules()
 	_test_registry()
+	_test_direction_input()
+	_test_inventory_packing()
+	_test_beginner_scenes()
+	_test_inventory_lesson()
 	await _test_health_and_hitboxes()
 	await _test_pool()
 	_test_arena_scene_composition()
@@ -86,9 +90,7 @@ func _ready() -> void:
 	add_child(boundary_tests)
 	_failures += await boundary_tests.run()
 	boundary_tests.queue_free()
-	# 给 queue_free、音频播放流和延迟信号足够的清理帧，确保测试退出时没有伪泄漏警告。
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# 让本帧的 queue_free 完成。音频流在对应测试中单独确认释放。
 	await get_tree().process_frame
 	if _failures == 0:
 		print("UFRAME_TESTS_OK")
@@ -96,6 +98,155 @@ func _ready() -> void:
 	else:
 		push_error("UFrame tests failed: %d" % _failures)
 		get_tree().quit(1)
+
+func _test_inventory_packing() -> void:
+	var inventory := UFrameInventory.new()
+	inventory.slot_count = 3
+	inventory.max_stack_size = 4
+	inventory.add_item(&"wood", 5)
+	inventory.add_item(&"coin", 2)
+	var before := inventory.get_slots()
+	_expect(not inventory.set_stack_limit(&"wood", 2), "堆叠上限变化无法装下时拒绝")
+	_expect(inventory.get_slots() == before and inventory.get_stack_limit(&"wood") == 4, "拒绝后保持格子与上限")
+	var calls: Array[StringName] = []
+	var category := func(id: StringName) -> String:
+		calls.append(id)
+		return "same"
+	_expect(inventory.sort_and_merge(category), "恰好装满时允许整理")
+	_expect(calls.size() == 2 and calls.has(&"wood") and calls.has(&"coin"), "每种物品只求一次分类")
+	_expect(inventory.get_slot(0).item_id == &"coin" and inventory.get_slot(2).count == 1, "同分类按 ID 排序")
+	_expect(inventory.get_count(&"wood") == 5 and inventory.get_total_count() == 7, "整理不改变数量")
+	var notifications := [0]
+	inventory.inventory_changed.connect(func() -> void: notifications[0] += 1)
+	calls.clear()
+	_expect(inventory.sort_and_merge(category) and inventory.sort_and_merge(), "已整理的背包仍可按分类或默认顺序整理")
+	_expect(calls.size() == 2 and notifications[0] == 0, "每次重新求分类，顺序不变时不通知")
+	var replace_item := func(id: StringName) -> String:
+		if id == &"coin":
+			inventory.consume_item(&"coin", 2)
+			inventory.add_item(&"stone", 2)
+		return ""
+	_expect(not inventory.sort_and_merge(replace_item), "分类期间替换物品，即使种类数相同也要取消整理")
+	_expect(inventory.get_slot(0).item_id == &"stone" and inventory.get_total_count() == 7 and notifications[0] == 2,
+		"只保留回调本身的改动与通知")
+	var change_count := func(id: StringName) -> String:
+		if id == &"wood":
+			inventory.add_item(id)
+		return ""
+	_expect(inventory.sort_and_merge(change_count) and inventory.get_slot(2).count == 2 and inventory.get_count(&"wood") == 6,
+		"种类未变时按回调结束后的实际数量整理")
+	inventory.free()
+
+func _test_direction_input() -> void:
+	var keys := UFrameDirectionInput.new(&"demo_move_left", &"demo_move_right", &"demo_move_up", &"demo_move_down")
+	var other := UFrameDirectionInput.new(&"demo_move_left", &"demo_move_right", &"demo_move_up", &"demo_move_down")
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.physical_keycode = KEY_W
+	_expect(keys.feed(event) and keys.direction() == Vector2.UP, "前进按键来自 Input Map")
+	event.physical_keycode = KEY_S
+	_expect(keys.feed(event) and keys.direction() == Vector2.ZERO, "相反方向抵消")
+	event.pressed = false
+	_expect(keys.feed(event) and keys.direction() == Vector2.UP, "松开后保留另一方向")
+	event.pressed = true
+	event.physical_keycode = KEY_D
+	event.echo = true
+	_expect(not keys.feed(event), "忽略系统重复按键")
+	event.echo = false
+	_expect(keys.feed(event) and keys.direction() == Vector2(1, -1), "按键采样保留斜向分量")
+	_expect(other.direction() == Vector2.ZERO and not other.clear(), "不同控制器之间不共享按键")
+	_expect(keys.clear() and keys.direction() == Vector2.ZERO and not keys.clear(), "清理输入可重复调用")
+
+func _test_beginner_scenes() -> void:
+	# 节点入树前可能已经接受了伤害。计时必须继续，结束后不保留空回调。
+	var early := UFrameHealth.new()
+	early.invincible_duration = 0.1
+	early.take_damage(1)
+	add_child(early)
+	_expect(early.is_invincible() and early.is_processing(), "入树前启动的无敌计时不能冻结")
+	early._process(0.2)
+	_expect(not early.is_invincible() and not early.is_processing(), "无敌结束后停止处理")
+	early.free()
+
+	var sample := load("res://examples/basics/health_demo.tscn") as PackedScene
+	_expect(sample != null, "生命入门场景可加载")
+	if sample == null:
+		return
+	var demo := sample.instantiate()
+	var health := demo.get_node("Health") as UFrameHealth
+	health.max_hp = 50
+	add_child(demo)
+	var bar := demo.get_node("%Life") as ProgressBar
+	_expect(bar.value == 50 and bar.max_value == 50, "首次显示使用 Inspector 配置")
+	health.set_max_hp(80, false)
+	_expect(bar.value == 50 and bar.max_value == 80 and not demo.get_node("%Heal").disabled,
+		"只改上限也应立即刷新生命条和治疗按钮")
+	health.set_max_hp(50)
+	demo.get_node("%Hit").pressed.emit()
+	_expect(health.hp == 25 and bar.value == 25, "受伤信号同步生命条")
+	demo.get_node("%Heal").pressed.emit()
+	_expect(health.hp == 35 and bar.value == 35, "治疗通过同一组件结算")
+	health.take_damage(100)
+	_expect(bar.value == 0 and demo.get_node("%Hit").disabled, "外部伤害也能驱动界面")
+	demo.get_node("%Reset").pressed.emit()
+	_expect(health.hp == 50 and not demo.get_node("%Hit").disabled, "重置后可再次受伤")
+	_expect(not demo.is_processing() and not health.is_processing(), "无计时的生命示例不轮询")
+	demo.free()
+
+	var loot := (load("res://examples/loot/loot_demo.tscn") as PackedScene).instantiate()
+	add_child(loot)
+	_expect(not loot.is_processing() and not loot.is_processing_input(), "空手时不追踪指针")
+	loot._on_slot_right_clicked(0, false)
+	_expect(loot.is_processing_input(), "拿起物品才监听移动")
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(150, 90)
+	get_viewport().push_input(motion, true)
+	_expect(loot.cursor_label.global_position == Vector2(164, 104), "手持标签响应鼠标事件")
+	loot._place_cursor_stack(0)
+	_expect(not loot.is_processing_input() and not loot.cursor_label.visible, "放回后停止监听移动")
+	loot.free()
+
+func _test_inventory_lesson() -> void:
+	var sample := load("res://examples/basics/inventory_demo.tscn") as PackedScene
+	_expect(sample != null, "两格背包场景可加载")
+	if sample == null:
+		return
+	var demo := sample.instantiate()
+	add_child(demo)
+	var bag := demo.get_node("Inventory") as UFrameInventory
+	var first := demo.get_node("%FirstSlot") as Label
+	var second := demo.get_node("%SecondSlot") as Label
+	var total := demo.get_node("%Total") as Label
+	var result := demo.get_node("%Result") as Label
+	var updates := demo.get_node("%Updates") as Label
+	var changed: Array[int] = []
+	bag.slot_changed.connect(func(index: int) -> void: changed.append(index))
+	_expect(bag.slot_count == 2 and bag.get_stack_limit(&"wood") == 5, "格数和上限由场景中的 Inventory 配置")
+	_expect(first.text.ends_with("0 / 5") and second.text.ends_with("0 / 5"), "两格初始为空")
+	demo.get_node("%DeliverSeven").pressed.emit()
+	_expect(result.text.contains("true") and changed == [0, 1], "交付 7 件跨两格成功")
+	_expect(first.text.ends_with("5 / 5") and second.text.ends_with("2 / 5"), "一次交付显示两个格子的最终数量")
+	_expect(total.text == "7 件木材" and updates.text.ends_with("1 次"), "一次交付只通知一次背包变化")
+	var before := bag.get_slots()
+	changed.clear()
+	demo.get_node("%DeliverFour").pressed.emit()
+	_expect(result.text.contains("false") and bag.get_slots() == before, "交付 4 件失败，显示返回值并保留原物品")
+	_expect(changed.is_empty() and updates.text.ends_with("1 次") and total.text == "7 件木材", "失败没有格子或背包通知")
+	demo.get_node("%Pickup").pressed.emit()
+	_expect(result.text.contains("→ 3") and changed == [1] and second.text.ends_with("5 / 5"), "拾取 4 件只补齐末格")
+	_expect(total.text == "10 件木材" and updates.text.ends_with("2 次"), "显示最新总量和背包变化次数")
+	demo.get_node("%Pickup").pressed.emit()
+	_expect(result.text.contains("→ 0") and updates.text.ends_with("2 次"), "满包拾取显示 0 且不重复刷新")
+	demo.get_node("%Reset").pressed.emit()
+	_expect(bag.get_total_count() == 0 and total.text == "0 件木材" and updates.text.ends_with("0 次"), "重置清空木材和观察计数")
+	_expect(first.text.ends_with("0 / 5") and second.text.ends_with("0 / 5"), "重置后两个格子都显示为空")
+	demo.get_node("%DeliverFour").pressed.emit()
+	_expect(result.text.contains("true") and first.text.ends_with("4 / 5"), "空包重新交付 4 件可成功")
+	_expect(not demo.is_processing() and not bag.is_processing(), "两格背包不靠逐帧轮询")
+	bag.max_stack_size = 6
+	_expect(first.text.ends_with("4 / 6") and second.text.ends_with("0 / 6") and updates.text.ends_with("1 次"),
+		"只改上限也刷新空格和已有格，不虚增物品通知")
+	demo.free()
 
 func _test_runtime() -> void:
 	_expect(UFrame.events != null, "event bus is always available")
@@ -785,6 +936,19 @@ func _test_registry() -> void:
 	var value := Resource.new()
 	_expect(registry.register(&"item", &"game:potion", value), "registry accepts valid content")
 	_expect(registry.get_value(&"item", &"game:potion") == value, "registry retrieves content")
+	var path := "res://examples/basics/health_demo.tscn"
+	var events: Array[StringName] = []
+	registry.content_registered.connect(func(_kind: StringName, id: StringName) -> void: events.append(id))
+	var scene := registry.get_or_load_scene(&"demo", &"health", path)
+	_expect(scene != null and scene.resource_path == path, "首次按 ID 加载场景模板")
+	_expect(registry.get_or_load_scene(&"demo", &"health", "") == scene, "命中模板不再访问路径")
+	_expect(registry.get_or_load_scene(&"item", &"game:potion", path) == null, "已有其它类型时不覆盖")
+	_expect(registry.get_value(&"item", &"game:potion") == value, "保留原资源")
+	_expect(registry.get_or_load_scene(&"demo", &"bad", "res://missing.tscn") == null, "缺失的路径不注册")
+	_expect(registry.get_or_load_scene(&"demo", &"bad", "res://tests/test_runner.gd") == null, "非场景不注册")
+	_expect(events == [&"health"] and not registry.has_value(&"demo", &"bad"), "只通知一次有效注册")
+	registry.unregister(&"demo", &"health")
+	_expect(registry.get_or_load_scene(&"demo", &"health", path) != null and events.size() == 2, "移除后可重新注册")
 	_expect(registry.unregister(&"item", &"game:potion"), "registry unregister")
 	registry.free()
 
@@ -1567,8 +1731,7 @@ func _test_behavior_lifecycle() -> void:
 func _test_audio_volume() -> void:
 	var service := UFrameAudio.new()
 	add_child(service)
-	# 使用一个极短的内存 WAV；AudioStreamGenerator 会启动异步 Playback，
-	# 在极快退出的 headless 测试中可能晚于 ObjectDB 清理线程释放，形成伪泄漏警告。
+	# 使用循环的内存 WAV，确保停播由服务触发。
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_8_BITS
 	stream.mix_rate = 8000
@@ -1583,10 +1746,11 @@ func _test_audio_volume() -> void:
 	_expect(player.volume_db <= -79.0, "BGM mute applies immediately")
 	service.stop_bgm()
 	_expect(player.stream == null, "stopping BGM releases stream playback")
+	var stream_id := stream.get_instance_id()
+	stream = null
 	service.queue_free()
-	await get_tree().process_frame
-	# AudioServer 在独立线程回收 Playback，给它一个很短的真实时间窗口。
-	await get_tree().create_timer(0.05).timeout
+	var released := await FRAMEWORK_BOUNDARIES.wait_for_audio_release(get_tree(), [stream_id])
+	_expect(released, "停止音乐后应释放测试音频流")
 
 func _test_save_recovery() -> void:
 	var service := UFrameSave.new()

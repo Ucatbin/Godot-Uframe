@@ -1,6 +1,30 @@
 # UFrame 轻量游戏示例
 
-运行项目会进入 `example_browser.tscn`。按 `1 / 2 / 3 / 4`、横向滚动卡片或直接点击卡片进入四个示例；示例内按 `Esc` 返回。全部画面由 Godot 原生节点和 Canvas 绘制生成，没有图片、字体、音频或第三方依赖。
+用 Godot 4.7 打开仓库根目录的 `project.godot`，等首次导入完成，按 F5 进入 [示例列表](example_browser.tscn)。第一次尝试建议从页头的「入门 · 生命组件」开始，再选「入门 · 两格背包」。下方四个玩法可点击卡片或按 1 / 2 / 3 / 4 进入，按 Esc 返回。
+
+## 第一课 · 给按钮接一根信号
+
+打开 [health_demo.tscn](basics/health_demo.tscn) 按 F6。场景树中 Health 保存生命，Card 下的 Button 和 ProgressBar 负责操作与显示，根节点的 [health_demo.gd](basics/health_demo.gd) 连接两者。
+
+1. 点「受伤」，看 100 变成 75。选中 Hit，查看编辑器中 `pressed` 连接的 `_on_hit_pressed()`。
+2. 在 [health_demo.gd](basics/health_demo.gd) 里跟一次点击。按钮调用 `health.take_damage(25)`，Health 发出 `hp_changed`，根节点用 `_show_health()` 读取生命值并更新进度条。
+3. 在 Inspector 把 Health 的 Max Hp 改成 50。重新运行，受伤两次会禁用受伤按钮。点「重置」后应回到 50。练完可撤销参数修改。
+
+## 第二课 · 同样是 4 件，能放下多少
+
+打开 [inventory_demo.tscn](basics/inventory_demo.tscn) 按 F6。选中 Inventory 可以看到 Slot Count 为 2，Max Stack Size 为 5。按顺序点击前三个按钮，观察两格木材、函数返回值和收到的 `inventory_changed` 次数。
+
+| 按钮 | 返回值 | 第一格 / 第二格 | 已收到的整体通知 |
+|---|---|---|---|
+| 交付 7 件 | `try_add_item` 返回 `true` | 5 / 2 | 1 次 |
+| 交付 4 件 | `try_add_item` 返回 `false` | 5 / 2 | 1 次 |
+| 拾取 4 件 | `add_item` 返回 `3` | 5 / 5 | 2 次 |
+
+在 [inventory_demo.gd](basics/inventory_demo.gd) 的 `_on_inventory_changed()` 打一个断点。交付 7 件会停一次，两格一起显示。交付 4 件放不下，断点不会触发。点「重置」再直接交付 4 件，这次能放进第一格。
+
+**练习**　把 Max Stack Size 改成 6，重新运行。试着先猜第二笔交付会不会成功，再看看最后能拾取几件。练完恢复为 5。
+
+下一步建议先读竞技场玩家场景的 Health 和 Movement，再看平台跳跃的三个状态，最后看背包工坊与纸牌撤销。遇到帧处理开关、对象池或排序时，可先读[插件边界](../addons/uframe/README.md)，回到玩法脚本看调用结果。
 
 > 文档定位：本文件只说明示例入口、操作和当前展示内容。整体职责与依赖见 [ARCHITECTURE.md](../ARCHITECTURE.md)，插件公共用法见 [插件 README](../addons/uframe/README.md)。
 
@@ -61,6 +85,8 @@
 操作：拖拽格子移动、合并或交换；右键拿 1 个；Ctrl + 右键拿一半；左键放下鼠标物品。
 
 点击抽取按钮进行一次掉落，按住 Shift 点击可抽取十次，展示 `LootTable.roll_multi()` 合并结果后通过 `Inventory.add_items()` 一次提交背包变化。
+
+读档和重置会先检查物品资料、格数与上限。失败时原有物品和鼠标携带的物品都保留。整理或保存时若手上还有物品，示例用 `try_add_item()` 尝试整笔放回，空间不足就取消操作。
 
 展示内容：
 
